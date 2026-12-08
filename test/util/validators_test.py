@@ -76,6 +76,49 @@ class TestInRange(unittest.TestCase):
     self.assertFalse(test_validator(0x9))
     self.assertEqual(test_validator.minimum, 0x10)
     self.assertEqual(test_validator.maximum, 0x12)
+    self.assertIsNone(test_validator.marginal_minimum)
+    self.assertIsNone(test_validator.marginal_maximum)
+
+  def test_with_type_converts_marginal_bounds(self):
+    test_validator = validators.InRange(
+        '0', '10', marginal_minimum='2', marginal_maximum='8', type=float
+    )
+    self.assertEqual(test_validator.minimum, 0.0)
+    self.assertEqual(test_validator.maximum, 10.0)
+    self.assertEqual(test_validator.marginal_minimum, 2.0)
+    self.assertEqual(test_validator.marginal_maximum, 8.0)
+
+  def test_with_type_one_sided_bounds_return_none_for_unset_side(self):
+    with self.subTest('minimum_only'):
+      lower_validator = validators.InRange(minimum='0', type=float)
+      self.assertEqual(lower_validator.minimum, 0.0)
+      self.assertIsNone(lower_validator.maximum)
+      self.assertIsNone(lower_validator.marginal_minimum)
+      self.assertIsNone(lower_validator.marginal_maximum)
+    with self.subTest('maximum_only'):
+      upper_validator = validators.InRange(maximum='10', type=float)
+      self.assertIsNone(upper_validator.minimum)
+      self.assertEqual(upper_validator.maximum, 10.0)
+      self.assertIsNone(upper_validator.marginal_minimum)
+      self.assertIsNone(upper_validator.marginal_maximum)
+
+  def test_with_type_equality_with_unset_marginal_bounds(self):
+    validator_a = validators.InRange('0', '10', type=float)
+    validator_b = validators.InRange(0.0, 10.0, type=float)
+    validator_c = validators.InRange(0.0, 20.0, type=float)
+    self.assertEqual(validator_a, validator_b)
+    self.assertNotEqual(validator_a, validator_c)
+
+  def test_with_type_and_with_args(self):
+    test_validator = validators.InRange(
+        0.0, '{max}', type=float
+    ).with_args(max=30)
+    self.assertEqual(test_validator.minimum, 0.0)
+    self.assertEqual(test_validator.maximum, 30.0)
+    self.assertIsNone(test_validator.marginal_minimum)
+    self.assertIsNone(test_validator.marginal_maximum)
+    self.assertTrue(test_validator(15.0))
+    self.assertFalse(test_validator(31.0))
 
 
 class TestAllInRange(unittest.TestCase):

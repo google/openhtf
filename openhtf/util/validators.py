@@ -298,25 +298,26 @@ class InRange(RangeValidatorBase):
     self._marginal_maximum = marginal_maximum
     self._type = type
 
+  def _maybe_convert(self, value):
+    if value is None or self._type is None:
+      return value
+    return self._type(value)
+
   @property
   def minimum(self):
-    converter = self._type if self._type is not None else _identity
-    return converter(self._minimum)
+    return self._maybe_convert(self._minimum)
 
   @property
   def maximum(self):
-    converter = self._type if self._type is not None else _identity
-    return converter(self._maximum)
+    return self._maybe_convert(self._maximum)
 
   @property
   def marginal_minimum(self):
-    converter = self._type if self._type is not None else _identity
-    return converter(self._marginal_minimum)
+    return self._maybe_convert(self._marginal_minimum)
 
   @property
-  def marginal_maximum(self) -> str:
-    converter = self._type if self._type is not None else _identity
-    return converter(self._marginal_maximum)
+  def marginal_maximum(self):
+    return self._maybe_convert(self._marginal_maximum)
 
   def with_args(self, **kwargs):
     return type(self)(

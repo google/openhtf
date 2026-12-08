@@ -347,6 +347,31 @@ class MfgEventConverterTest(unittest.TestCase):
     self.assertFalse(mfg_measurement.HasField('custom_unit_code'))
     self.assertEqual(mfg_measurement.custom_unit_suffix, 'GiB/s')
 
+  def test_copy_measurements_in_range_typed_no_marginal_bounds(self):
+    measurement = self._create_and_set_measurement(
+        'in-range-typed', 15.0
+    ).in_range(0.0, '30', type=float)
+
+    phase = test_record.PhaseRecord(
+        name='mock-phase-name',
+        descriptor_id=1,
+        codeinfo=self.create_codeinfo(),
+        measurements={
+            'in-range-typed': measurement,
+        },
+    )
+
+    mfg_event = mfg_event_pb2.MfgEvent()
+    copier = mfg_event_converter.PhaseCopier([phase])
+    copier.copy_measurements(mfg_event)
+
+    self.assertEqual(len(mfg_event.measurement), 1)
+    mfg_measurement = mfg_event.measurement[0]
+    self.assertEqual(mfg_measurement.numeric_minimum, 0.0)
+    self.assertEqual(mfg_measurement.numeric_maximum, 30.0)
+    self.assertFalse(mfg_measurement.HasField('numeric_marginal_minimum'))
+    self.assertFalse(mfg_measurement.HasField('numeric_marginal_maximum'))
+
   def test_copy_attachments_from_phase(self):
     first_attachment_name = 'first_attachment_name'
     first_attachment = _create_hacked_massive_attachment()
