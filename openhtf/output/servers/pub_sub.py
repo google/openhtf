@@ -16,6 +16,7 @@
 import logging
 
 from openhtf import util as htf_util
+from openhtf.output.servers import web_gui_server
 import sockjs.tornado
 
 _LOG = logging.getLogger(__name__)
@@ -53,7 +54,30 @@ class PubSub(sockjs.tornado.SockJSConnection):
         if (not client_filter) or client_filter(client):
           client.send(message)
 
+  def is_connection_allowed(self, info) -> bool:
+    """Return True if an incoming SockJS connection should be accepted.
+
+    Subclasses can override this hook to customize Origin/Host validation.
+
+    Args:
+      info: The SockJS ConnectionInfo object for the incoming request.
+    """
+    return web_gui_server.is_sockjs_connection_allowed(self.session, info)
+
   def on_open(self, info):
+    if not self.is_connection_allowed(info):
+      _LOG.warning(
+          'Rejecting cross-origin subscriber from %s (origin %s, host %s, '
+          'transport %s).',
+          info.ip,
+          info.get_header('Origin'),
+          info.get_header('Host'),
+          getattr(self.session, 'transport_name', None),
+      )
+      # Delay close to the next IOLoop tick so XHR-polling finishes flushing
+      # its open frame before the session closes.
+      self.session.delayed_close()
+      return
     _LOG.debug('New subscriber from %s.', info.ip)
     with self._lock:  # pylint: disable=not-context-manager
       self.subscribers.add(self)
@@ -62,8 +86,10 @@ class PubSub(sockjs.tornado.SockJSConnection):
   def on_close(self):
     _LOG.debug('A client unsubscribed.')
     with self._lock:  # pylint: disable=not-context-manager
-      self.subscribers.remove(self)
-    self.on_unsubscribe()
+      was_subscribed = self in self.subscribers
+      self.subscribers.discard(self)
+    if was_subscribed:
+      self.on_unsubscribe()
 
   def on_subscribe(self, info):
     """Called when new clients subscribe. Subclasses can override."""

@@ -30,10 +30,9 @@ from openhtf.output.servers import pub_sub
 from openhtf.output.servers import station_server
 from openhtf.output.servers import web_gui_server
 from openhtf.output.web_gui import web_launcher
+from openhtf.util import configuration
 from openhtf.util import data
 from openhtf.util import multicast
-import sockjs.tornado
-import tornado.web
 
 _LOG = logging.getLogger(__name__)
 
@@ -74,7 +73,7 @@ def _discover(**kwargs):
                      response)
 
 
-class StationListHandler(tornado.web.RequestHandler):
+class StationListHandler(web_gui_server.CorsRequestHandler):
   """GET endpoint for the list of available stations.
 
   Sends the same message provided by DashboardPubSub.
@@ -128,7 +127,10 @@ class DashboardServer(web_gui_server.WebGuiServer):
   """Serves a list of known stations and an Angular frontend."""
 
   def __init__(self, port):
-    dash_router = sockjs.tornado.SockJSRouter(DashboardPubSub, '/sub/dashboard')
+    dash_router = web_gui_server.create_sockjs_router(
+        DashboardPubSub,
+        '/sub/dashboard',
+    )
     routes = dash_router.urls + [
         ('/station_list', StationListHandler),
     ]
@@ -151,12 +153,14 @@ class DashboardServer(web_gui_server.WebGuiServer):
     super(DashboardServer, self).stop()
 
 
-def main():
-  logging.basicConfig(level=logging.INFO)
-
+def _create_arg_parser():
+  """Creates the CLI argument parser for the standalone dashboard server."""
   parser = argparse.ArgumentParser(
-      description='Serves web GUI for interacting with multiple OpenHTF '
-      'stations.')
+      description=(
+          'Serves web GUI for interacting with multiple OpenHTF stations.'
+      ),
+      parents=[configuration.CONF.ARG_PARSER],
+  )
   parser.add_argument(
       '--discovery-interval-s',
       type=int,
@@ -188,8 +192,13 @@ def main():
       default=True,
       dest='station_discovery_local_only',
       help=('Whether to discover only local stations.'))
+  return parser
 
-  args = parser.parse_args()
+
+def main():
+  logging.basicConfig(level=logging.INFO)
+
+  args = _create_arg_parser().parse_args()
 
   with DashboardServer(args.dashboard_server_port) as server:
 

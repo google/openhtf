@@ -247,8 +247,25 @@ class DashboardPubSub(sockjs.tornado.SockJSConnection):
     """Returns a new subclass with the port set."""
     return type(cls.__name__, (cls,), {'port': port})
 
-  def on_open(self, unused_info):
+  def is_connection_allowed(self, info) -> bool:
+    """Return True if an incoming SockJS connection should be accepted."""
+    return web_gui_server.is_sockjs_connection_allowed(self.session, info)
+
+  def on_open(self, info):
     """Called by the base class when a client connects."""
+    if not self.is_connection_allowed(info):
+      _LOG.warning(
+          'Rejecting cross-origin dashboard subscriber from %s '
+          '(origin %s, host %s, transport %s).',
+          info.ip,
+          info.get_header('Origin'),
+          info.get_header('Host'),
+          getattr(self.session, 'transport_name', None),
+      )
+      # Delay close to the next IOLoop tick so XHR-polling finishes flushing
+      # its open frame before the session closes.
+      self.session.delayed_close()
+      return
     self.send(self._make_message())
 
   @classmethod
@@ -600,8 +617,14 @@ class StationServer(web_gui_server.WebGuiServer):
 
     # Set up the SockJS endpoints.
     dashboard_class = DashboardPubSub.for_port(port)
-    dash_router = sockjs.tornado.SockJSRouter(dashboard_class, '/sub/dashboard')
-    station_router = sockjs.tornado.SockJSRouter(StationPubSub, '/sub/station')
+    dash_router = web_gui_server.create_sockjs_router(
+        dashboard_class,
+        '/sub/dashboard',
+    )
+    station_router = web_gui_server.create_sockjs_router(
+        StationPubSub,
+        '/sub/station',
+    )
     routes = dash_router.urls + station_router.urls
 
     # Set up the other endpoints.
