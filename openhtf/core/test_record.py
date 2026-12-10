@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Text, TYPE_CHECKING, Union
 import attr
 
 from openhtf import util
+from openhtf.core import measurements as htf_measurements
 from openhtf.util import configuration
 from openhtf.util import data
 from openhtf.util import logs
@@ -32,7 +33,6 @@ CONF = configuration.CONF
 
 if TYPE_CHECKING:
   from openhtf.core import diagnoses_lib  # pylint: disable=g-import-not-at-top
-  from openhtf.core import measurements as htf_measurements  # pylint: disable=g-import-not-at-top
   from openhtf.core import phase_descriptor  # pylint: disable=g-import-not-at-top
   from openhtf.core import phase_executor  # pylint: disable=g-import-not-at-top
   from openhtf.core import phase_branches  # pylint: disable=g-import-not-at-top
@@ -248,12 +248,20 @@ class TestRecord(object):
     metadata = data.convert_to_base_types(
         self.metadata, ignore_keys=('config',))
     metadata['config'] = self._cached_config_from_metadata
+    # Only collect failed measurements once the test has finished, to avoid
+    # rescanning phases on every live poll and to match when other end-of-test
+    # outcome_details are populated.
+    outcome_details = (
+        collect_outcome_details(self)
+        if self.outcome is not None
+        else self.outcome_details
+    )
     ret = {
         'dut_id': data.convert_to_base_types(self.dut_id),
         'start_time_millis': self.start_time_millis,
         'end_time_millis': self.end_time_millis,
         'outcome': data.convert_to_base_types(self.outcome),
-        'outcome_details': data.convert_to_base_types(self.outcome_details),
+        'outcome_details': data.convert_to_base_types(outcome_details),
         'marginal': self.marginal,
         'metadata': metadata,
         'phases': self._cached_phases,
@@ -423,3 +431,46 @@ class SubtestRecord(object):
   @property
   def is_fail(self) -> bool:
     return self.outcome is SubtestOutcome.FAIL
+
+
+def collect_outcome_details(record: TestRecord) -> List[OutcomeDetails]:
+  """Returns record.outcome_details plus entries for failing measurements.
+
+  Unidimensional measurements that did not pass or skip (and are not marked
+  allow_fail) in non-skipped phases are appended as OutcomeDetails with code set
+  to the measurement name and description set to its validators.
+  Multidimensional measurements are excluded because TestState records their
+  failures directly in record.outcome_details.
+
+  Args:
+    record: The OpenHTF TestRecord to inspect.
+
+  Returns:
+    A list of OutcomeDetails combining explicit outcome details and failing or
+    unset unidimensional measurements.
+  """
+  details = list(record.outcome_details)
+  for phase in record.phases:
+    if phase.outcome == PhaseOutcome.SKIP or not phase.measurements:
+      continue
+    for name, measurement in sorted(phase.measurements.items()):
+      if measurement.dimensions is not None:
+        continue
+      measurement_ok = (
+          measurement.outcome
+          in (
+              htf_measurements.Outcome.PASS,
+              htf_measurements.Outcome.SKIPPED,
+          )
+      ) or (
+          measurement.outcome == htf_measurements.Outcome.FAIL
+          and measurement.allow_fail
+      )
+      if not measurement_ok:
+        details.append(
+            OutcomeDetails(
+                code=name,
+                description='\n'.join(str(v) for v in measurement.validators),
+            )
+        )
+  return details

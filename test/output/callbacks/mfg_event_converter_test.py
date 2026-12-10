@@ -183,10 +183,6 @@ class MfgEventConverterTest(unittest.TestCase):
     self.assertEqual(mfg_event.phases[0].timing.start_time_millis, 200)
     self.assertEqual(mfg_event.phases[0].timing.end_time_millis, 400)
 
-    # Failure codes.
-    self.assertEqual(mfg_event.failure_codes[0].code, 'mock-code')
-    self.assertEqual(mfg_event.failure_codes[0].details, 'mock-description')
-
     # Test logs.
     self.assertEqual(mfg_event.test_logs[0].timestamp_millis, 300)
     self.assertEqual(mfg_event.test_logs[0].log_message, 'mock-message')
@@ -196,6 +192,93 @@ class MfgEventConverterTest(unittest.TestCase):
                      test_runs_pb2.TestRunLogMessage.INFO)
     self.assertEqual(mfg_event.test_logs[0].log_source, 'mock-source')
     self.assertEqual(mfg_event.test_logs[0].lineno, 123)
+
+  def test_mfg_event_from_test_record_failure_codes(self):
+    explicit = test_record.OutcomeDetails('EXPLICIT', 'explicit reason')
+    record = test_record.TestRecord(
+        dut_id='dut_serial',
+        start_time_millis=1,
+        end_time_millis=2,
+        station_id='localhost',
+        outcome=test_record.Outcome.FAIL,
+        marginal=False,
+        outcome_details=[explicit],
+    )
+    phase1 = test_record.PhaseRecord(
+        name='phase-1',
+        descriptor_id=1,
+        codeinfo=test_record.CodeInfo.uncaptured(),
+        result=None,
+        outcome=test_record.PhaseOutcome.FAIL,
+        marginal=False,
+        measurements={
+            'dup_fail': measurements.Measurement(
+                'dup_fail', outcome=measurements.Outcome.FAIL
+            ).in_range(0, 5),
+            'allow_fail': measurements.Measurement(
+                'allow_fail',
+                outcome=measurements.Outcome.FAIL,
+                allow_fail=True,
+            ).in_range(0, 5),
+        },
+        attachments={},
+        start_time_millis=1,
+        end_time_millis=2,
+    )
+    phase2 = test_record.PhaseRecord(
+        name='phase-2',
+        descriptor_id=2,
+        codeinfo=test_record.CodeInfo.uncaptured(),
+        result=None,
+        outcome=test_record.PhaseOutcome.FAIL,
+        marginal=False,
+        measurements={
+            'dup_fail': measurements.Measurement(
+                'dup_fail', outcome=measurements.Outcome.UNSET
+            ).in_range(1, 3),
+        },
+        attachments={},
+        start_time_millis=1,
+        end_time_millis=2,
+    )
+    skipped_phase = test_record.PhaseRecord(
+        name='phase-3',
+        descriptor_id=3,
+        codeinfo=test_record.CodeInfo.uncaptured(),
+        result=None,
+        outcome=test_record.PhaseOutcome.SKIP,
+        marginal=False,
+        measurements={
+            'skipped_fail': measurements.Measurement(
+                'skipped_fail', outcome=measurements.Outcome.FAIL
+            ),
+        },
+        attachments={},
+        start_time_millis=1,
+        end_time_millis=2,
+    )
+    record.phases = [phase1, phase2, skipped_phase]
+
+    mfg_event = mfg_event_converter.mfg_event_from_test_record(record)
+
+    self.assertEqual(
+        [(fc.code, fc.details) for fc in mfg_event.failure_codes],
+        [
+            ('EXPLICIT', 'explicit reason'),
+            ('dup_fail_0', '0 <= x <= 5'),
+            ('dup_fail_1', '1 <= x <= 3'),
+        ],
+    )
+    json_record = mfg_event_converter.test_record_from_mfg_event(mfg_event)
+    self.assertEqual(
+        json_record['outcome_details'],
+        [
+            {'code': 'EXPLICIT', 'description': 'explicit reason'},
+            {'code': 'dup_fail', 'description': '0 <= x <= 5'},
+            {'code': 'dup_fail', 'description': '1 <= x <= 3'},
+        ],
+    )
+    self.assertEqual(record.outcome_details, [explicit])
 
   def test_attach_record_as_json(self):
     record = test_record.TestRecord('mock-dut-id', 'mock-station-id')
