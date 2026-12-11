@@ -15,6 +15,7 @@
 import errno
 import socket
 import struct
+import time
 import unittest
 from unittest import mock
 
@@ -80,3 +81,65 @@ class MulticastTest(unittest.TestCase):
         ],
         any_order=True,
     )
+
+  def test_send_enforces_max_responses_and_closes_socket(self):
+    with mock.patch.object(
+        socket, socket.socket.__name__, autospec=True, spec_set=True
+    ) as mock_sock:
+      mock_sock_instance = mock_sock.return_value
+      mock_sock_instance.recvfrom.return_value = (
+          b'reply',
+          ('10.0.0.1', 10000),
+      )
+
+      responses = list(
+          multicast.send('OPENHTF_DISCOVERY', timeout_s=5, max_responses=3)
+      )
+
+    self.assertEqual(
+        responses,
+        [('10.0.0.1', 'reply')] * 3,
+    )
+    self.assertEqual(mock_sock_instance.recvfrom.call_count, 3)
+    mock_sock_instance.close.assert_called_once()
+
+  def test_send_enforces_total_deadline(self):
+    # Monotonic clock: deadline=102.0; 1st check=100.5, 2nd=101.5, 3rd=102.5.
+    clock_values = iter([100.0, 100.5, 101.5, 102.5])
+    with (
+        mock.patch.object(
+            socket, socket.socket.__name__, autospec=True, spec_set=True
+        ) as mock_sock,
+        mock.patch.object(
+            time, 'monotonic', side_effect=lambda: next(clock_values)
+        ),
+    ):
+      mock_sock_instance = mock_sock.return_value
+      mock_sock_instance.recvfrom.return_value = (
+          b'reply',
+          ('10.0.0.2', 10000),
+      )
+
+      responses = list(
+          multicast.send('OPENHTF_DISCOVERY', timeout_s=2, max_responses=100)
+      )
+
+    self.assertEqual(responses, [('10.0.0.2', 'reply')] * 2)
+    self.assertEqual(mock_sock_instance.recvfrom.call_count, 2)
+    mock_sock_instance.close.assert_called_once()
+
+  def test_send_skips_invalid_utf8_and_closes_socket(self):
+    with mock.patch.object(
+        socket, socket.socket.__name__, autospec=True, spec_set=True
+    ) as mock_sock:
+      mock_sock_instance = mock_sock.return_value
+      mock_sock_instance.recvfrom.side_effect = [
+          (b'\xff\xfe', ('10.0.0.1', 10000)),
+          (b'valid', ('10.0.0.2', 10000)),
+          socket.timeout(),
+      ]
+
+      responses = list(multicast.send('OPENHTF_DISCOVERY', timeout_s=1))
+
+    self.assertEqual(responses, [('10.0.0.2', 'valid')])
+    mock_sock_instance.close.assert_called_once()
