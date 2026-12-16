@@ -38,6 +38,8 @@ DEFAULT_PORT = 10000
 DEFAULT_TTL = 1
 LOCALHOST_ADDRESS = 0x7f000001  # 127.0.0.1
 MAX_MESSAGE_BYTES = 1024  # Maximum allowable message length in bytes.
+DEFAULT_MAX_RESPONSES = 1024  # Maximum responses accepted per send() call.
+_DONE = object()
 _SOCKOPT_RETRY_SECONDS = 10  # Short delay before retrying socket registration.
 _UNRECOVERABLE_ERRNOS = (
     errno.ENODEV,
@@ -164,12 +166,15 @@ class MulticastListener(threading.Thread):
         _LOG.debug('Error receiving multicast message', exc_info=True)
 
 
-def send(query,
-         address=DEFAULT_ADDRESS,
-         port=DEFAULT_PORT,
-         ttl=DEFAULT_TTL,
-         local_only=False,
-         timeout_s=2):
+def send(
+    query,
+    address=DEFAULT_ADDRESS,
+    port=DEFAULT_PORT,
+    ttl=DEFAULT_TTL,
+    local_only=False,
+    timeout_s=2,
+    max_responses=DEFAULT_MAX_RESPONSES,
+):
   """Sends a query to the given multicast socket and returns responses.
 
   Args:
@@ -178,43 +183,79 @@ def send(query,
     port: Multicast UDP port component of the socket to send to.
     ttl: TTL for multicast messages. 1 to keep traffic in-network.
     local_only: if True, no packets will leave this host.
-    timeout_s: Seconds to wait for responses.
+    timeout_s: Total seconds to wait for responses.
+    max_responses: Maximum number of responses to collect before stopping, or
+      None for no response count limit.
 
   Yields:
-    A set of all responses that arrived before the timeout expired.
+    Responses that arrived before the timeout or response cap was reached.
     Responses are tuples of (sender_address, message).
   """
   # Set up the socket as a UDP Multicast socket with the given timeout.
   sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-  sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, ttl)
-  if local_only:
-    # Set outgoing interface to localhost to ensure no packets leave this host.
-    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
-                    struct.pack('!L', LOCALHOST_ADDRESS))
-  sock.settimeout(timeout_s)
-  sock.sendto(query.encode('utf-8'), (address, port))
+  try:
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, ttl)
+    if local_only:
+      # Set outgoing interface to localhost to ensure no packets leave this
+      # host.
+      sock.setsockopt(
+          socket.IPPROTO_IP,
+          socket.IP_MULTICAST_IF,
+          struct.pack('!L', LOCALHOST_ADDRESS),
+      )
+    sock.settimeout(timeout_s)
+    sock.sendto(query.encode('utf-8'), (address, port))
+  except Exception:
+    sock.close()
+    raise
 
   # Set up our thread-safe Queue for handling responses.
   recv_queue = queue.Queue()
+  deadline = time.monotonic() + timeout_s
 
   def _handle_responses():
     """Collects responses in the receive queue as soon as they are received."""
-    while True:
-      try:
-        data, address = sock.recvfrom(MAX_MESSAGE_BYTES)
-      except socket.timeout:
-        break  # Give up, all stations have likely responded.
-      else:
-        data = data.decode('utf-8')
-        _LOG.debug('Multicast response to query "%s": %s:%s', query, address[0],
-                   data)
-        recv_queue.put((address[0], data))
+    responses_received = 0
+    try:
+      while max_responses is None or responses_received < max_responses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+          break
+        sock.settimeout(remaining)
+        try:
+          data, address = sock.recvfrom(MAX_MESSAGE_BYTES)
+        except socket.timeout:
+          break  # Give up, all stations have likely responded.
+        except OSError:
+          _LOG.debug('Error receiving multicast response', exc_info=True)
+          break
+        else:
+          try:
+            decoded = data.decode('utf-8')
+          except UnicodeDecodeError:
+            _LOG.debug(
+                'Ignoring non-UTF-8 multicast response from %s.', address[0]
+            )
+            continue
+          _LOG.debug(
+              'Multicast response to query "%s": %s:%s',
+              query,
+              address[0],
+              decoded,
+          )
+          recv_queue.put((address[0], decoded))
+          responses_received += 1
+    finally:
+      sock.close()
+      recv_queue.put(_DONE)
 
   response_thread = threading.Thread(target=_handle_responses)
   response_thread.start()
-  while not recv_queue.empty() or response_thread.is_alive():
-    try:
-      recv_tuple = recv_queue.get(block=True, timeout=timeout_s)
-    except queue.Empty:
-      continue  # Retry until the thread is no longer alive.
-    yield recv_tuple
+  try:
+    while True:
+      recv_tuple = recv_queue.get()
+      if recv_tuple is _DONE:
+        break
+      yield recv_tuple
+  finally:
+    response_thread.join()

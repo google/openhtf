@@ -38,6 +38,11 @@ _LOG = logging.getLogger(__name__)
 
 DASHBOARD_SERVER_TYPE = 'dashboard'
 
+# Upper bound on the number of stations tracked at once. Discovery replies are
+# unauthenticated UDP, so without a cap a peer on the multicast segment can
+# grow the station map (and every serialized copy of it) without limit.
+_MAX_STATIONS = 256
+
 
 class StationInfo(  # pylint: disable=missing-class-docstring
     collections.namedtuple('StationInfo', [
@@ -59,18 +64,32 @@ def _discover(**kwargs):
     try:
       result = json.loads(response)
     except ValueError:
-      _LOG.warning('Received bad JSON over multicast from %s: %s', host,
-                   response)
+      _LOG.warning(
+          'Received bad JSON over multicast from %s: %s', host, response
+      )
+      continue
+    if not isinstance(result, dict):
+      _LOG.warning(
+          'Received non-object JSON over multicast from %s: %s', host, response
+      )
+      continue
     try:
-      yield StationInfo(result['cell'], host, result['port'],  # pyrefly: ignore[unbound-name]
-                        result['station_id'], 'ONLINE',
-                        result.get('test_description'), result['test_name'])
+      yield StationInfo(
+          result['cell'],
+          host,
+          result['port'],
+          result['station_id'],
+          'ONLINE',
+          result.get('test_description'),
+          result['test_name'],
+      )
     except KeyError:
-      if 'last_activity_time_millis' in result:  # pyrefly: ignore[unbound-name]
+      if 'last_activity_time_millis' in result:
         _LOG.debug('Received old station API response on multicast. Ignoring.')
       else:
-        _LOG.warning('Received bad multicast response from %s: %s', host,
-                     response)
+        _LOG.warning(
+            'Received bad multicast response from %s: %s', host, response
+        )
 
 
 class StationListHandler(web_gui_server.CorsRequestHandler):
@@ -100,14 +119,28 @@ class DashboardPubSub(pub_sub.PubSub):
   def update_stations(cls, station_info_list):
     """Called by the station discovery loop to update the station map."""
     with cls.station_map_lock:
-
-      # By default, assume old stations are unreachable.
-      for host_port, station_info in cls.station_map.items():
-        cls.station_map[host_port] = station_info._replace(status='UNREACHABLE')
-
+      # Rebuild the map from the current discovery results rather than
+      # accumulating into the existing one. Stations that stop responding are
+      # dropped on the next cycle instead of being retained forever, which
+      # prevents unbounded growth of the class-level map when discovery
+      # replies contain many distinct host:port values.
+      new_map = {}
+      dropped = 0
       for station_info in station_info_list:
         host_port = '%s:%s' % (station_info.host, station_info.port)
-        cls.station_map[host_port] = station_info
+        if host_port not in new_map and len(new_map) >= _MAX_STATIONS:
+          dropped += 1
+          continue
+        new_map[host_port] = station_info
+      if dropped:
+        _LOG.warning(
+            'Discovery returned %d stations exceeding cap of %d; keeping'
+            ' first %d.',
+            len(new_map) + dropped,
+            _MAX_STATIONS,
+            _MAX_STATIONS,
+        )
+      cls.station_map = new_map
 
   @classmethod
   def publish_if_new(cls):
