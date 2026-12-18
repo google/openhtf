@@ -101,6 +101,7 @@ def _send_mfg_inspector_request(
   except (
       requests_exceptions.RequestException,
       google_auth_exceptions.TransportError,
+      google_auth_exceptions.RefreshError,
   ) as e:
     duration = time.monotonic() - start_time
     logging.warning(
