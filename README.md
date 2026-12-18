@@ -45,6 +45,9 @@ into your Python environment using the standard `build` command. See
 
 
 ## Using OpenHTF
+The documentation is at [openhtf.readthedocs.io](https://openhtf.readthedocs.io).
+Build it locally with `pip install ".[docs]"` and `make -C docs html`.
+
 The fastest way to get started is to take a look in the `examples/` directory,
 where you'll find sample test scripts and plugs. In addition, many of OpenHTF's
 modules are fairly well documented inline through the use of docstrings.

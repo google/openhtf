@@ -36,9 +36,18 @@ usb_plugs = [
 update_units = ["xlrd>=1.0.0"]
 serial_collection_plug = ["pyserial>=3.5"]
 examples = ["pandas>=2.2.3"]
+docs = [
+    "sphinx>=7.2",
+    "sphinx-rtd-theme>=2.0",
+    "myst-parser>=3.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-codeautolink>=0.15",
+    "sphinx-design>=0.5",
+]
 
 [project.urls]
 Homepage = "https://github.com/google/openhtf"
+Documentation = "https://openhtf.readthedocs.io"
 
 [tool.setuptools.packages]
 find = {}

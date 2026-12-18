@@ -13,7 +13,7 @@ further:
     1. If the node is a sequence, each node is run
     1. If the node is a group, each of the groups sequences is run
     1. If the node is a phase descriptor, that phase is run
-1. All plugs' `tearDown` function is called
+1. All plugs' {meth}`~openhtf.core.base_plugs.BasePlug.tearDown` function is called
 1. All plugs are deleted
 1. Test outcome is calculated as PASS or FAIL
 1. Output callbacks are called
@@ -40,14 +40,14 @@ further:
 
 `PhaseNode`s are the basic building block for OpenHTF's phase execution.  They
 are a base class that defines a few basic operations that can get recursively
-applied.  The `PhaseDescriptor` is the primary executable unit that wraps the
+applied.  The {class}`~openhtf.core.phase_descriptor.PhaseDescriptor` is the primary executable unit that wraps the
 phase functions. `PhaseCollection` is a base class for a node that contains
-multiple nodes.  The primary one of these is the `PhaseSequence`, which is a
+multiple nodes.  The primary one of these is the {class}`~openhtf.core.phase_collections.PhaseSequence`, which is a
 tuple of phase nodes; each of those nodes is executed in order with nested
-execution if those nodes are other collections.  `PhaseBranch`s are phase
+execution if those nodes are other collections.  `PhaseBranch`s ({class}`~openhtf.core.phase_branches.BranchSequence`) are phase
 sequences that are only run when the Diagnosis Result-based conditions are met.
 `Checkpoint` nodes check conditions, like phase failure or a triggered
-diagnosis; if that condition is met, they act as a failed phase. `PhaseGroup`s
+diagnosis; if that condition is met, they act as a failed phase. {class}`PhaseGroup <openhtf.core.phase_group.PhaseGroup>`\ s
 are phase collections that have three sequences as described below.
 
 ### Recursive nesting
@@ -62,7 +62,7 @@ itself.  The current collection types are frozen to prevent this from happening.
 
 A phase raising an exception won't kill the test, but will initiate a
 terminal short-circuit. Phases are additionally terminal if they return
-`htf.PhaseResult.STOP` or if they exceed their Phase timeout.
+{attr}`htf.PhaseResult.STOP <openhtf.core.phase_descriptor.PhaseResult.STOP>` or if they exceed their Phase timeout.
 
 If a `test_start` phase is terminal, then the executor will skip to Plug
 Teardown, where only the plugs initialized for `test_start` have their
@@ -73,7 +73,7 @@ callbacks.
 
 ### PhaseGroups
 
-`PhaseGroup` collections behave like contexts. They are entered if their
+{class}`~openhtf.core.phase_group.PhaseGroup` collections behave like contexts. They are entered if their
 `setup` phases are all non-terminal; if this happens, the `teardown` phases are
 guaranteed to run.  `PhaseGroup` collections can contain additional `PhaseGroup`
 instances. If a nested group has a terminal phase, the outer groups will trigger
@@ -94,9 +94,9 @@ this, so try to avoid such behavior in any Python or C++ libraries you use.
 
 ### Subtests
 
-`Subtest`s are Phase Sequences that allow phases to exit early, but continue on
+{class}`~openhtf.core.phase_collections.Subtest`s are Phase Sequences that allow phases to exit early, but continue on
 with other phases.  A phase can indicate this by returning
-`htf.PhaseResult.FAIL_SUBTEST` or with a checkpoint with that result as its
+{attr}`htf.PhaseResult.FAIL_SUBTEST <openhtf.core.phase_descriptor.PhaseResult.FAIL_SUBTEST>` or with a checkpoint with that result as its
 action.  The details of subtests are included in the output test record.
 
 The rest of the phases in a subtest after the failing node will be processed as:
