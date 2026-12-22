@@ -204,10 +204,13 @@ class SendMfgInspectorDataTest(test.TestCase):
         status_code=200, json_data={'result': 'success'}
     )
 
-    # Side effect: fail twice, then succeed
+    # Side effect: fail three times with retryable errors, then succeed
     self.mock_session.request.side_effect = [
         mock_response_fail,
         mfg_inspector.requests_exceptions.RequestException('Connection abort'),
+        mfg_inspector.google_auth_exceptions.RefreshError(
+            'Token refresh failed', retryable=True
+        ),
         mock_response_success,
     ]
 
@@ -225,8 +228,62 @@ class SendMfgInspectorDataTest(test.TestCase):
       )
 
     self.assertEqual(result, {'result': 'success'})
-    self.assertEqual(self.mock_session.request.call_count, 3)
-    self.assertEqual(mock_sleep.call_count, 2)
+    self.assertEqual(self.mock_session.request.call_count, 4)
+    self.assertEqual(mock_sleep.call_count, 3)
+
+  def test_send_exhausts_retries_on_persistent_refresh_error(self):
+    self.mock_session.request.side_effect = (
+        mfg_inspector.google_auth_exceptions.RefreshError(
+            'Token refresh failed', retryable=True
+        )
+    )
+
+    with mock.patch.object(
+        mfg_inspector.time,
+        mfg_inspector.time.sleep.__name__,
+        autospec=True,
+    ) as mock_sleep:
+      result = mfg_inspector.send_mfg_inspector_data(
+          MOCK_TEST_RUN_PROTO,
+          self.mock_credentials,
+          'http://mock_url',
+          guzzle_pb2.COMPRESSED_TEST_RUN,
+          authorized_session=self.mock_session,
+      )
+
+    self.assertEqual(result, {})
+    self.assertEqual(
+        self.mock_session.request.call_count, mfg_inspector._MAX_UPLOAD_ATTEMPTS
+    )
+    self.assertEqual(
+        mock_sleep.call_count, mfg_inspector._MAX_UPLOAD_ATTEMPTS - 1
+    )
+
+  def test_send_non_retryable_refresh_error_bubbles(self):
+    self.mock_session.request.side_effect = (
+        mfg_inspector.google_auth_exceptions.RefreshError(
+            'Invalid grant', retryable=False
+        )
+    )
+
+    with mock.patch.object(
+        mfg_inspector.time,
+        mfg_inspector.time.sleep.__name__,
+        autospec=True,
+    ) as mock_sleep:
+      with self.assertRaisesRegex(
+          mfg_inspector.google_auth_exceptions.RefreshError, 'Invalid grant'
+      ):
+        mfg_inspector.send_mfg_inspector_data(
+            MOCK_TEST_RUN_PROTO,
+            self.mock_credentials,
+            'http://mock_url',
+            guzzle_pb2.COMPRESSED_TEST_RUN,
+            authorized_session=self.mock_session,
+        )
+
+    self.mock_session.request.assert_called_once()
+    mock_sleep.assert_not_called()
 
   def test_send_invalid_test_run_bubbles(self):
     mock_response = self._create_mock_response(

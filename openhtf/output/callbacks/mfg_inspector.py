@@ -74,8 +74,11 @@ def _send_mfg_inspector_request(
     A parsed dictionary response payload.
 
   Raises:
-    UploadFailedError: If a transient network/server failure calls for a retry.
+    UploadFailedError: If a transient network, server, or credential-refresh
+      failure calls for a retry.
     InvalidTestRunError: If client input is rejected.
+    google_auth_exceptions.RefreshError: If a non-retryable credential-refresh
+      failure occurs.
   """
   payload_size = len(envelope_data)
 
@@ -114,6 +117,22 @@ def _send_mfg_inspector_request(
         type(e).__name__,
     )
     raise UploadFailedError('Network request failed') from e
+  except google_auth_exceptions.RefreshError as e:
+    if not e.retryable:
+      raise
+    duration = time.monotonic() - start_time
+    logging.warning(
+        'Upload credential refresh failed [txid=%s] [attempt=%d/%d]'
+        ' [destination=%s] [duration_sec=%.2f] [exception=%s]: %s',
+        transaction_id,
+        attempt,
+        total_attempts,
+        destination_url,
+        duration,
+        type(e).__name__,
+        e,
+    )
+    raise UploadFailedError('Credential refresh failed') from e
   else:
     duration = time.monotonic() - start_time
     throughput_kb_s = (
@@ -215,6 +234,8 @@ def send_mfg_inspector_data(
   Raises:
     InvalidTestRunError: If the server rejects the payload with a 400 Bad
       Request.
+    google_auth_exceptions.RefreshError: If a non-retryable credential-refresh
+      failure occurs.
   """
   envelope = guzzle_pb2.TestRunEnvelope()
   data = inspector_proto.SerializeToString()
