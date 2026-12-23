@@ -103,6 +103,50 @@ class TestMonitors(unittest.TestCase):
     self.assertEqual(
         2, first_meas[1], msg="And it should be the monitor func's return val")
 
+  def test_monitor_keeps_phase(self):
+    """Retain the monitored phase's dependencies and execution settings."""
+
+    def monitor(test):
+      del test
+      return 1
+
+    @phase_descriptor.PhaseOptions(name='configured', timeout_s=5)
+    @phase_descriptor.measures('reading')
+    @plugs.plug(device=EmptyPlug)
+    def phase(test, device, port):
+      self.assertIs(test, self.test_state.test_api)
+      self.assertIsInstance(device, EmptyPlug)
+      self.assertEqual(port, 42)
+
+    original = phase.with_args(port=42)
+    monitored = monitors.monitors('sample', monitor)(original)
+    descriptor = test_descriptor.Test(monitored).descriptor
+    self.assertEqual(descriptor.plug_types, {EmptyPlug})
+    self.assertEqual(monitored.name, 'configured')
+    self.assertEqual(monitored.options.timeout_s, 5)
+    self.assertEqual([m.name for m in monitored.measurements],
+                     ['reading', 'sample'])
+    self.assertEqual([m.name for m in original.measurements], ['reading'])
+    self.assertFalse(original.options.requires_state)
+    with mock.patch.object(monitors, '_MonitorThread'):
+      monitored(self.test_state)
+
+  def test_monitor_with_args(self):
+    """Pass late-bound arguments without changing the state argument."""
+
+    def monitor(test):
+      del test
+      return 1
+
+    @monitors.monitors('sample', monitor)
+    @phase_descriptor.PhaseOptions(requires_state=True)
+    def phase(state, port):
+      self.assertIs(state, self.test_state)
+      self.assertEqual(port, 42)
+
+    with mock.patch.object(monitors, '_MonitorThread'):
+      phase.with_args(port=42, unrelated=True)(self.test_state)
+
   def test_get_value_with_extra_kwargs(self):
     """Monitor without **kwargs handles a phase carrying extra_kwargs."""
 
