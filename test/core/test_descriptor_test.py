@@ -36,6 +36,47 @@ class RegexMatcher(object):
 
 class TestTest(parameterized.TestCase):
 
+  @mock.patch.object(test_descriptor.Test, 'HANDLED_SIGINT_ONCE', False)
+  def test_nested_sigint_order(self):
+    """A second abort starts only after both tests finish the first pass."""
+    calls = []
+
+    def abort():
+      calls.append('enter')
+      if len(calls) == 1:
+        test_descriptor.Test.handle_sig_int(None, None)
+      calls.append('exit')
+
+    first = mock.Mock()
+    first.abort_from_sig_int.side_effect = abort
+    second = mock.Mock()
+    second.abort_from_sig_int.side_effect = lambda: calls.append('second')
+    tests = {1: first, 2: second}
+    with mock.patch.object(test_descriptor.Test, 'TEST_INSTANCES', tests):
+      with self.assertRaises(KeyboardInterrupt):
+        test_descriptor.Test.handle_sig_int(None, None)
+      self.assertEqual(calls, ['enter', 'exit', 'second'] * 2)
+      test_descriptor.Test.handle_sig_int(None, None)
+      self.assertEqual(calls, ['enter', 'exit', 'second'] * 3)
+
+  @mock.patch.object(test_descriptor.Test, 'HANDLED_SIGINT_ONCE', False)
+  def test_sigint_after_abort_error(self):
+    """An abort error must not leave the next interrupt pending."""
+    def abort():
+      if test.abort_from_sig_int.call_count == 1:
+        test_descriptor.Test.handle_sig_int(None, None)
+      raise RuntimeError('abort failed')
+
+    test = mock.Mock()
+    test.abort_from_sig_int.side_effect = abort
+    with mock.patch.object(test_descriptor.Test, 'TEST_INSTANCES', {1: test}):
+      with self.assertRaisesRegex(RuntimeError, 'abort failed'):
+        test_descriptor.Test.handle_sig_int(None, None)
+      test.abort_from_sig_int.side_effect = None
+      with self.assertRaises(KeyboardInterrupt):
+        test_descriptor.Test.handle_sig_int(None, None)
+      self.assertEqual(test.abort_from_sig_int.call_count, 2)
+
   @mock.patch.object(test_descriptor, '_LOG')
   def test_output_cb_error_stacktrace_log(self, mock_log):
 

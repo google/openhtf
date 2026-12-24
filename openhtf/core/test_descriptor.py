@@ -136,6 +136,8 @@ class Test(object):
 
   TEST_INSTANCES = weakref.WeakValueDictionary()
   HANDLED_SIGINT_ONCE = False
+  _handling_sigint = False
+  _pending_sigint = False
   DEFAULT_SIGINT_HANDLER = None
 
   def __init__(self, *nodes: phase_descriptor.PhaseCallableOrNodeT,
@@ -254,9 +256,24 @@ class Test(object):
       cls.DEFAULT_SIGINT_HANDLER(signalnum, handler)  # pylint: disable=not-callable  # pyrefly: ignore[not-callable]
       return
 
-    _LOG.error('Received SIGINT, stopping all tests.')
-    for test in cls.TEST_INSTANCES.values():
-      test.abort_from_sig_int()
+    # A nested SIGINT cannot wait for the lock held by abort_from_sig_int.
+    # Defer it until the first pass finishes so the executor can force abort.
+    if cls._handling_sigint:
+      cls._pending_sigint = True
+      return
+
+    cls._handling_sigint = True
+    try:
+      _LOG.error('Received SIGINT, stopping all tests.')
+      for test in cls.TEST_INSTANCES.values():
+        test.abort_from_sig_int()
+      if cls._pending_sigint:
+        for test in cls.TEST_INSTANCES.values():
+          test.abort_from_sig_int()
+    finally:
+      cls._pending_sigint = False
+      cls._handling_sigint = False
+
     if not cls.HANDLED_SIGINT_ONCE:
       cls.HANDLED_SIGINT_ONCE = True
       # Re-raise the KeyboardInterrupt in the main thread so that any other
