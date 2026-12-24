@@ -15,6 +15,8 @@
 import errno
 import socket
 import struct
+import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -36,13 +38,26 @@ class MulticastTest(unittest.TestCase):
           OSError(
               errno.EAFNOSUPPORT, 'Address family not supported by protocol'
           ),
-          None,
+          None,  # Localhost membership.
+          None,  # Socket reuse.
       ]
+      receiving = threading.Event()
+      shutdown = threading.Event()
 
+      def receive(_size):
+        receiving.set()
+        shutdown.wait(timeout=5)
+        raise socket.timeout()
+
+      mock_sock_instance.recvfrom.side_effect = receive
+      mock_sock_instance.shutdown.side_effect = lambda _: shutdown.set()
       listener.start()
-    # Error should not kill the thread.
-    self.assertTrue(listener._live)
-    listener.stop()
+      try:
+        self.assertTrue(receiving.wait(timeout=5))
+        self.assertTrue(listener.is_alive())
+      finally:
+        listener.stop()
+
     # Check that setsockopt was called on both interfaces to add them to
     # multicast.
     # Note the lack of IPv6 support currently.
@@ -56,6 +71,9 @@ class MulticastTest(unittest.TestCase):
         '!4sL', socket.inet_aton(multicast.DEFAULT_ADDRESS), socket.INADDR_ANY
     )
     # pylint: enable=g-socket-inet-aton
+    reuse_option = (
+        socket.SO_REUSEPORT if sys.platform == 'darwin' else socket.SO_REUSEADDR
+    )
     mock_sock_instance.setsockopt.assert_has_calls(
         [
             # Initial TTL.
@@ -76,8 +94,7 @@ class MulticastTest(unittest.TestCase):
                 socket.IP_ADD_MEMBERSHIP,
                 localhost_value,
             ),
-            # Set SO_REUSEADDR to allow multiple listeners to bind.
-            mock.call(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1),
+            mock.call(socket.SOL_SOCKET, reuse_option, 1),
         ],
         any_order=True,
     )
