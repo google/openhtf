@@ -442,6 +442,7 @@ class Measurement(object):
 
   def validate(self) -> 'Measurement':
     """Validate this measurement and update 'outcome' and 'marginal' fields."""
+    self.marginal = False
     # PASS if all our validators return True, otherwise FAIL.
     try:
       if all(v(self._measured_value.value) for v in self.validators):
