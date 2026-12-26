@@ -146,10 +146,22 @@ def mfg_event_from_test_record(
   convert_multidim_measurements(record.phases)
   phase_copier = PhaseCopier(phase_uniquizer(record.phases), attachment_cache)
   phase_copier.copy_measurements(mfg_event)
+  _populate_failure_codes(mfg_event, record)
   if not phase_copier.copy_attachments(mfg_event):
     mfg_event.test_run_type = mfg_event_pb2.TEST_RUN_PARTIAL
 
   return mfg_event
+
+
+def _populate_failure_codes(
+    mfg_event: mfg_event_pb2.MfgEvent,
+    record: htf_test_record.TestRecord,
+) -> None:
+  """Populates failure_codes from outcome_details and failing measurements."""
+  for details in htf_test_record.collect_outcome_details(record):
+    failure_code = mfg_event.failure_codes.add()
+    failure_code.code = str(details.code)
+    failure_code.details = details.description
 
 
 def _populate_basic_data(mfg_event: mfg_event_pb2.MfgEvent,
@@ -184,12 +196,6 @@ def _populate_basic_data(mfg_event: mfg_event_pb2.MfgEvent,
     mfg_phase.description = phase.codeinfo.sourcecode
     mfg_phase.timing.start_time_millis = phase.start_time_millis
     mfg_phase.timing.end_time_millis = phase.end_time_millis  # pyrefly: ignore[bad-assignment]
-
-  # Populate failure codes.
-  for details in record.outcome_details:
-    failure_code = mfg_event.failure_codes.add()
-    failure_code.code = details.code  # pyrefly: ignore[bad-assignment]
-    failure_code.details = details.description
 
   # Populate test logs.
   for log_record in record.log_records:
@@ -419,25 +425,6 @@ class PhaseCopier(object):
           mfg_measurement.custom_unit_code = measurement.units.code
         if measurement.units.suffix:
           mfg_measurement.custom_unit_suffix = measurement.units.suffix
-
-    # Copy failed measurements as failure_codes. This happens early to include
-    # unset measurements.
-    measurement_ok = (
-        measurement.outcome
-        in (
-            measurements.Outcome.PASS,
-            measurements.Outcome.SKIPPED,
-        )
-    ) or (
-        measurement.outcome == measurements.Outcome.FAIL
-        and measurement.allow_fail
-    )
-    if (
-        not measurement_ok
-    ) and phase.outcome != htf_test_record.PhaseOutcome.SKIP:
-      failure_code = mfg_event.failure_codes.add()
-      failure_code.code = name
-      failure_code.details = '\n'.join(str(v) for v in measurement.validators)
 
     # Copy measurement value.
     measured_value = measurement.measured_value
