@@ -324,6 +324,11 @@ class TestWithinPercent(unittest.TestCase):
         expected=100, percent=10, marginal_percent=0)
     self.assertEqual(validator.marginal_minimum, 100)
     self.assertEqual(validator.marginal_maximum, 100)
+    # A zero margin leaves no non-marginal band, so even the target is marginal.
+    self.assertTrue(validator.is_marginal(100))
+    self.assertFalse(
+        validators.WithinPercent(
+            expected=100, percent=10, marginal_percent=1).is_marginal(100))
     self.assertTrue(validator.is_marginal(105))
     self.assertTrue(validator.is_marginal(95))
     self.assertFalse(validator.is_marginal(110))
