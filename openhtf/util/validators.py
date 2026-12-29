@@ -468,7 +468,7 @@ class WithinPercent(RangeValidatorBase):
   @property
   def _applied_marginal_percent(self):
     return (abs(self.expected * self.marginal_percent /
-                100.0) if self.marginal_percent else 0)
+                100.0) if self.marginal_percent is not None else 0)
 
   @property
   def minimum(self):
@@ -481,12 +481,14 @@ class WithinPercent(RangeValidatorBase):
   @property
   def marginal_minimum(self):
     return (self.expected -
-            self._applied_marginal_percent if self.marginal_percent else None)
+            self._applied_marginal_percent
+            if self.marginal_percent is not None else None)
 
   @property
   def marginal_maximum(self):
     return (self.expected +
-            self._applied_marginal_percent if self.marginal_percent else None)
+            self._applied_marginal_percent
+            if self.marginal_percent is not None else None)
 
   def __call__(self, value) -> bool:
     return self.minimum <= value <= self.maximum
