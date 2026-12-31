@@ -45,3 +45,6 @@ other_modules/
 
 # Tox temporary files
 .tox/
+
+# Sphinx docs
+docs/_build/
