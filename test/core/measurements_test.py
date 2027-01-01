@@ -493,3 +493,20 @@ class TestCollection(unittest.TestCase):
         ValueError, 'Measurement skipped_meas has been set, cannot skip it.'
     ):
       collection.set_measurement_outcome_to_skipped('skipped_meas')
+
+  def test_overwrite_marginality(self):
+    """Only the latest reading determines whether a measurement is marginal."""
+    measurement = measurements.Measurement('reading').in_range(
+        0, 10, marginal_minimum=2)
+    collection = measurements.Collection({'reading': measurement})
+
+    for value, outcome, marginal in (
+        (1, measurements.Outcome.PASS, True),
+        (5, measurements.Outcome.PASS, False),
+        (1, measurements.Outcome.PASS, True),
+        (12, measurements.Outcome.FAIL, False),
+    ):
+      with self.subTest(value=value):
+        collection['reading'] = value
+        self.assertEqual(measurement.outcome, outcome)
+        self.assertEqual(measurement.marginal, marginal)
