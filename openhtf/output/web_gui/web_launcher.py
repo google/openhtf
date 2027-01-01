@@ -21,9 +21,8 @@ import webbrowser
 
 def launch(url):
   """Attempt to launch the given URL."""
-  if os.environ.get('DISPLAY') is not None:
+  if sys.platform == 'win32' or os.environ.get('DISPLAY') is not None:
     webbrowser.open(url)
-    return
 
 
 if __name__ == '__main__':
