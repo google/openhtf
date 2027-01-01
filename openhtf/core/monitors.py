@@ -155,24 +155,35 @@ def monitors(
     monitor_plugs = {('_' * idx) + measurement_name + '_monitor': plug.cls
                      for idx, plug in enumerate(monitor_desc.plugs, start=1)}
 
-    @openhtf.PhaseOptions(requires_state=True)
-    @plugs.plug(update_kwargs=False, **monitor_plugs)
-    @openhtf.measures(
-        measurements.Measurement(measurement_name).with_units(
-            units).with_dimensions(uom.MILLISECOND))  # pyrefly: ignore[bad-argument-type]
     @functools.wraps(phase_desc.func)
-    def monitored_phase_func(test_state, *args, **kwargs):
+    def monitored_phase_func(test_state, /, **kwargs):
       # Start monitor thread, it will run monitor_desc periodically.
       monitor_thread = _MonitorThread(measurement_name, monitor_desc,
                                       phase_desc.extra_kwargs, test_state,
                                       poll_interval_ms)
       monitor_thread.start()
       try:
-        return phase_desc(test_state, *args, **kwargs)
+        # The outer descriptor has already supplied plug and argument values.
+        # Let the original phase signature decide whether to pass TestApi,
+        # TestState, or no positional argument.
+        inner = phase_desc.with_args(**kwargs)
+        inner.plugs = []
+        # The outer descriptor already handles debugging.
+        inner.options.run_under_pdb = False
+        return inner(test_state)
       finally:
         monitor_thread.kill()
         monitor_thread.join()
 
-    return monitored_phase_func
+    # Decorate a copy of the phase so its dependencies and measurements
+    # remain visible to the test executor.
+    measurement = measurements.Measurement(measurement_name)
+    if units is not None:
+      measurement.with_units(units)
+    monitored = openhtf.measures(
+        measurement.with_dimensions(uom.MILLISECOND))(phase_desc)
+    monitored.func = monitored_phase_func
+    monitored.options.requires_state = True
+    return plugs.plug(update_kwargs=False, **monitor_plugs)(monitored)
 
   return wrapper
